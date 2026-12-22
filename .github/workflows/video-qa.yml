@@ -1,0 +1,26 @@
+name: Video QA
+on:
+  push:
+    paths: ["videos/**.mp4"]
+  workflow_dispatch:
+jobs:
+  qa:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg jq
+      - name: Check duration, resolution, loudness
+        run: |
+          fail=0
+          for f in videos/*.mp4; do
+            echo "== $f"
+            dur=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$f")
+            wh=$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0 "$f")
+            lufs=$(ffmpeg -i "$f" -af loudnorm=print_format=json -f null - 2>&1 | grep input_i | head -1 | sed 's/[^0-9.-]//g')
+            echo "duration=${dur}s size=${wh} LUFS=${lufs}"
+            awk "BEGIN{exit !($dur>=5 && $dur<=180)}" || { echo "FAIL duration"; fail=1; }
+            [ "$wh" = "720,1280" ] || [ "$wh" = "1080,1920" ] || { echo "FAIL resolution"; fail=1; }
+            awk "BEGIN{exit !($lufs>=-16 && $lufs<=-12)}" || { echo "FAIL loudness target -14 LUFS"; fail=1; }
+          done
+          exit $fail
